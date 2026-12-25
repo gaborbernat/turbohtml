@@ -55,10 +55,23 @@ def xslt_result_tree_bytes() -> Iterator[Callable[[int], None]]:  # pragma: no c
 
 
 def pytest_collection_finish() -> None:
-    # Collection leaves millions of tracked objects alive for the whole run, so every full collection (each work_steps
-    # call starts with one) walked all of them; frozen, a collection walks only what the tests allocate.
+    _freeze_survivors()
+
+
+def _freeze_survivors() -> None:
+    # The collected tests and the terminal reporter's per-test reports stay alive to the end of the run, millions of
+    # tracked objects a full collection (each work_steps call starts with one) walked every time. Freezing what survives
+    # a collection after collection and after each module leaves a collection only what the current module allocates;
+    # the collection first gives every object one traversal before the collector stops looking at it.
     if sys.implementation.name == "cpython":  # pragma: cpython cover  # PyPy has no gc.freeze
+        gc.collect()
         gc.freeze()
+
+
+@pytest.hookimpl(trylast=True)  # after the runner tore down the fixtures scoped to the finished module
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> None:
+    if nextitem is None or nextitem.path != item.path:
+        _freeze_survivors()
 
 
 @pytest.hookimpl(trylast=True)  # after the session-scoped fixtures tear down, still before xdist's workerfinished
