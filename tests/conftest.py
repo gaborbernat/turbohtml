@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import subprocess  # ruff:ignore[suspicious-subprocess-import]  # runs a fixed argv in a child interpreter
 import sys
 import sysconfig
@@ -51,6 +52,13 @@ def xslt_result_tree_bytes() -> Iterator[Callable[[int], None]]:  # pragma: no c
         yield setter
     finally:
         setter(0)
+
+
+def pytest_collection_finish() -> None:
+    # Collection leaves millions of tracked objects alive for the whole run, so every full collection (each work_steps
+    # call starts with one) walked all of them; frozen, a collection walks only what the tests allocate.
+    if sys.implementation.name == "cpython":  # pragma: cpython cover  # PyPy has no gc.freeze
+        gc.freeze()
 
 
 @pytest.hookimpl(trylast=True)  # after the session-scoped fixtures tear down, still before xdist's workerfinished
