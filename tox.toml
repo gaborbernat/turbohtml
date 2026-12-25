@@ -315,6 +315,10 @@ commands_pre = [
 commands = [
   [
     "pytest",
+    "-n",
+    "logical",
+    "--dist",
+    "worksteal",
     "--durations",
     "10",
     "--no-cov",
@@ -856,6 +860,10 @@ commands_pre = [
 commands = [
   [
     "pytest",
+    "-n",
+    "logical",
+    "--dist",
+    "worksteal",
     "--no-cov",
     "--ignore={tox_root}{/}tests{/}conformance",
     "--ignore={tox_root}{/}tests{/}_html{/}fuzz{/}test_self_test.py",
