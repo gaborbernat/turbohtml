@@ -54,7 +54,7 @@ jobs:
       - name: ⏳ Wait for test data
         wait: test-data
       - name: Select GCC for C coverage
-        if: runner.os == 'macOS' && contains(fromJSON('["3.11","3.12","3.13","3.14"]'), matrix.py)
+        if: runner.os == 'macOS' && contains(fromJSON('["3.11","3.14"]'), matrix.py)
         # Apple Clang's gcov counters miscount branches in nested short-circuit conditions (#2593).
         run: |
           gcc_bin="$(brew --prefix gcc@15)/bin"
@@ -65,7 +65,7 @@ jobs:
         env:
           UV_PYTHON_PREFERENCE: only-managed
       - name: 📊 Report failed selector branches
-        if: ${{ failure() && runner.os == 'macOS' && contains(fromJSON('["3.11","3.12","3.13","3.14"]'), matrix.py) }}
+        if: ${{ failure() && runner.os == 'macOS' && contains(fromJSON('["3.11","3.14"]'), matrix.py) }}
         run: |
           "$CC" --version
           xcode-select -p
