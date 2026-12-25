@@ -135,7 +135,7 @@ struct th_node {
        tree builder writes; this keeps the node at 96 bytes. */
     uint8_t text_exclusive : 1;
     /* Text only: this text, written alone as a script's content, leaves a re-parse outside the script data double
-       escaped state, so the serializer skips that scan (ser_end_script_double_escape). The tree builder sets it on
+       escaped state, so the serializer skips that scan (ser_end_rawtext). The tree builder sets it on
        the text of a script its end tag closed, the serializer after a scan under the tree's lock, and th_node_set_data,
        th_node_delete_data and normalize clear it. A whitespace collapse (clean/transforms.c) keeps it: it leaves one
        space of each run, and the scan's answer depends on whitespace only as a tag-name end and a break in a "-" run,
@@ -170,6 +170,9 @@ struct th_node {
     uint8_t path_children_valid : 1;
     /* Lookups by name that scanned this element's attributes instead of building their index (node_attr_find_wide). */
     uint8_t attr_scans : 2;
+    /* Element of an XSLT html-method result written as XML (section 16.2) under an unprefixed void name: HTML syntax
+       ends it with "/>" when it has no children, where an end tag would read back as one more element. */
+    uint8_t xml_empty : 1;
     /* The origin seq for shared attribute values or an attribute-less parser clone, so checks can identify copies of
        one authored element. th_node_values_seq reads it only for shared attribute values. */
     uint32_t values_seq;
@@ -1130,8 +1133,9 @@ typedef struct {
     th_xml_xlink_walk *xml_xlink;  /* the xlink walk of an XML tree written as XML; NULL for an HTML tree */
     th_xml_ns_spend *xml_ns_spend; /* set when every xml_scope boundary child carries its own copy */
     th_xml_unwrap *xml_unwrap;     /* set by the serializer whenever xml is */
-    int in_rawtext;                /* set while writing the text of a raw-text element: a script nested there ends
-                                      with text, so the element that holds it decides its end tag */
+    int in_rawtext;                /* the tag atom of the outermost raw-text element while writing its text, else 0:
+                                      a script nested there ends with text, so the element that holds it decides its
+                                      end tag, and a descendant of that element's name would end its text */
     int *charset_written;          /* non-NULL when charset is windows-1252: a writer sets *charset_written when it
                                       declares the label, so the caller refuses C1 controls that label misreads */
     int xml_prefixes;              /* TH_XML_PREFIXES_*, set with xml_unwrap */
