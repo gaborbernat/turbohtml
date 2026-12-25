@@ -70,8 +70,12 @@ commands_pre = [
 commands = [
   [
     "pytest",
+    # auto counts physical cores, two on the four-vCPU hosted runners; the run-time spread (one test takes minutes)
+    # leaves workers idle at the end under the default chunked load scheduler, so idle workers steal queued tests
     "-n",
-    "auto",
+    "logical",
+    "--dist",
+    "worksteal",
     "--durations",
     "10",
     "--no-cov-on-fail",
