@@ -85,8 +85,6 @@ commands = [
     "{tox_root}{/}tests",
     "--cov-config",
     "{tox_root}{/}pyproject.toml",
-    "--cov-context",
-    "test",
     "--cov-report",
     "term-missing:skip-covered",
     "--cov-report",
