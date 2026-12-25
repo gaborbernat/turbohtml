@@ -498,6 +498,10 @@ run.parallel = true
 run.plugins = [
   "covdefaults",
 ]
+# coverage defaults to the sysmon core on 3.14+, whose line callbacks run Python code and allocate; the tests that arm a
+# collection for the next allocation (*_during_collection, *_snapshots_arguments) then collect inside the callback
+# instead of inside the C call they target. The C tracer allocates nothing there
+run.core = "ctrace"
 paths.source = [
   "src",
   ".tox/*/lib/*/site-packages",
