@@ -1,2 +1,2 @@
-Markdown output rewrites a code span in a table cell whose table a converter wraps in a backtick or backslash, as it
-does outside tables, so the code no longer renders live.
+Markdown output writes a code span in a table cell of a converted element as character references, so a converter's
+backtick or ``<`` before the table no longer leaves the code rendering as live HTML.

@@ -105,26 +105,23 @@ def test_code_span_in_cell_of_converted_table_stays_text(
     options: Final[Markdown] = Markdown(converters=converters, tables=Markdown.Tables(pad=pad))
     rendered: Final[Document] = parse(_GFM.render(parse(html).to_markdown(options)))
     assert rendered.select("img") == []
-    assert [code.text for code in rendered.select("code")] == [_IMG]
+    assert _IMG in rendered.text
 
 
 @pytest.mark.parametrize(
-    ("converters", "expected"),
+    "converters",
     [
-        pytest.param({"div": _wrap("")}, f"| `{_IMG}` |\n| --- |", id="converter-adds-no-tick"),
-        pytest.param({"div": _wrap("`")}, f"`| {_CODED_IMG} |\n| --- |", id="converter-tick"),
-        pytest.param(
-            {"div": _wrap("<?x\n`", "<b>")},
-            "<?x\n`| &#60;img&#32;src&#61;x&#32;onerror&#61;alert&#40;1&#41;&#62; |\n| --- |<b>\n?>",
-            id="converter-raw-html",
-        ),
+        pytest.param({"div": _wrap("")}, id="converter-adds-nothing"),
+        pytest.param({"div": _wrap("`")}, id="converter-tick"),
+        pytest.param({"div": _wrap("<?x\n`", "<b>")}, id="converter-raw-html"),
     ],
 )
-def test_code_span_in_cell_of_converted_table_form(
-    converters: dict[str, Callable[[Element, str], str]], expected: str
+def test_code_span_in_cell_of_converted_table_writes_references(
+    converters: dict[str, Callable[[Element, str], str]],
 ) -> None:
     html: Final[str] = f"<div><table><tr><td>{_SPAN_IMG}</td></tr></table></div>"
-    assert parse(html).to_markdown(Markdown(converters=converters)) == expected
+    cell: Final[str] = "| &#60;img&#32;src&#61;x&#32;onerror&#61;alert&#40;1&#41;&#62; |\n| --- |"
+    assert cell in parse(html).to_markdown(Markdown(converters=converters))
 
 
 @pytest.mark.parametrize(
