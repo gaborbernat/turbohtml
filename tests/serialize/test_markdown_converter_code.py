@@ -81,6 +81,7 @@ def test_code_span_in_result_after_fence_scan_stays_text(
     assert parse(_GFM.render(markdown)).select(selector) == []
 
 
+@pytest.mark.parametrize("pad", [pytest.param(False, id="rows"), pytest.param(True, id="padded")])
 @pytest.mark.parametrize(
     ("html", "converters"),
     [
@@ -90,15 +91,40 @@ def test_code_span_in_result_after_fence_scan_stays_text(
             {"div": _wrap("`")},
             id="body-cell",
         ),
+        pytest.param(
+            f"<div><table><tr><td>x <b>{_SPAN_IMG}</b> y</td><td>z</td></tr></table></div>",
+            {"div": _wrap("`"), "b": _wrap("*", "*")},
+            id="result-in-cell",
+        ),
         pytest.param(f"<div><table><tr><td>{_SPAN_IMG}</td></tr></table></div>", {"div": _wrap("")}, id="unchanged"),
     ],
 )
 def test_code_span_in_cell_of_converted_table_stays_text(
-    html: str, converters: dict[str, Callable[[Element, str], str]]
+    html: str, converters: dict[str, Callable[[Element, str], str]], *, pad: bool
 ) -> None:
-    rendered: Final[Document] = parse(_GFM.render(parse(html).to_markdown(Markdown(converters=converters))))
+    options: Final[Markdown] = Markdown(converters=converters, tables=Markdown.Tables(pad=pad))
+    rendered: Final[Document] = parse(_GFM.render(parse(html).to_markdown(options)))
     assert rendered.select("img") == []
     assert [code.text for code in rendered.select("code")] == [_IMG]
+
+
+@pytest.mark.parametrize(
+    ("converters", "expected"),
+    [
+        pytest.param({"div": _wrap("")}, f"| `{_IMG}` |\n| --- |", id="converter-adds-no-tick"),
+        pytest.param({"div": _wrap("`")}, f"`| {_CODED_IMG} |\n| --- |", id="converter-tick"),
+        pytest.param(
+            {"div": _wrap("<?x\n`", "<b>")},
+            "<?x\n`| &#60;img&#32;src&#61;x&#32;onerror&#61;alert&#40;1&#41;&#62; |\n| --- |<b>\n?>",
+            id="converter-raw-html",
+        ),
+    ],
+)
+def test_code_span_in_cell_of_converted_table_form(
+    converters: dict[str, Callable[[Element, str], str]], expected: str
+) -> None:
+    html: Final[str] = f"<div><table><tr><td>{_SPAN_IMG}</td></tr></table></div>"
+    assert parse(html).to_markdown(Markdown(converters=converters)) == expected
 
 
 @pytest.mark.parametrize(

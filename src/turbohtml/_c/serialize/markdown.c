@@ -228,13 +228,24 @@ enum md_table_phase {
     MD_TABLE_ROWS,   /* cells written straight into pipe rows */
 };
 
+/* An origin a padded cell keeps for when its text goes into the output: at, from the start of the cell's text. */
+typedef struct {
+    Py_ssize_t cell; /* the cell's index in the grid */
+    Py_ssize_t at;
+    Py_ssize_t id;
+} md_cell_origin;
+
 /* A table being laid out: its rows, where the walk is, and the output state one
    cell's own rendering set aside. */
 typedef struct {
     th_node **rows;
-    sbuf *grid;         /* padded: each cell's collapsed text */
-    Py_ssize_t *widths; /* padded: each column's widest cell */
-    th_node *cell;      /* the cell rendered last in the current row, NULL before the first */
+    md_cell_origin *origins; /* padded: the code spans' origins in the grid, in cell order (md_keep_span_origins) */
+    Py_ssize_t origin_count;
+    Py_ssize_t origin_cap;
+    Py_ssize_t origin_next; /* the first of them md_emit_padded_row has yet to put in the output */
+    sbuf *grid;             /* padded: each cell's collapsed text */
+    Py_ssize_t *widths;     /* padded: each column's widest cell */
+    th_node *cell;          /* the cell rendered last in the current row, NULL before the first */
     Py_ssize_t count;
     Py_ssize_t columns;
     Py_ssize_t row;
@@ -641,8 +652,7 @@ typedef struct {
     int converting;    /* rendering a converted element's children, which its converter extends */
     int code_open;     /* a converter's result left a backtick run that the rest of the paragraph could close */
     int code_raw;      /* a result left a backtick run unmatched or a link destination open: code spans go raw */
-    int cell_wrapped;  /* the cell's table is in a converted element, whose converter writes the start of each row's
-                          line, which the cell's buffer cannot see and drops the origins of: code spans go raw */
+    int cell_wrapped;  /* the cell's table is in a converted element, whose result lands once the table is written */
     int dest_open;     /* the writer's own link is written where a result left a link destination open */
     int title_open;    /* a result ended a definition's destination, so the text written next may open its title */
     md_link open_link; /* a link the results placed in the final output so far leave open */
@@ -3504,7 +3514,7 @@ static void md_emit_code_span(md_ctx *ctx, th_node *node, int block) {
     Py_ssize_t colon = -1;
     int label = md_code_ends_link_label(ctx, content.data, len, &colon);
     Py_ssize_t start = ctx->out.len; /* past a waiting span the call above settled */
-    int raw = (ctx->code_raw || ctx->cell_wrapped) && !md_in_result_fence(ctx);
+    int raw = ctx->code_raw && !md_in_result_fence(ctx);
     /* a converted element's text lands where its converter puts it, so it cannot wait for its line to end */
     if ((start > 0 && ctx->out.data[start - 1] == '`') || raw || (label && ctx->converting) ||
         md_code_ends_label(ctx, content.data, len)) {
@@ -12911,7 +12921,10 @@ static void md_enter_cell(md_ctx *ctx, md_table *table) {
     ctx->cell_wrapped = ctx->converting; /* a converter of the cell's own runs inside it, where origins are traced */
 }
 
-static void md_flatten_cell(sbuf *dst, const sbuf *rendered, const md_code_span *spans, Py_ssize_t span_count);
+static void md_flatten_cell(sbuf *dst, const sbuf *rendered, const md_code_span *spans, Py_ssize_t span_count,
+                            const md_origin *origins, Py_ssize_t origin_count, Py_ssize_t *mapped);
+static void md_keep_span_origins(md_ctx *ctx, md_table *table, const sbuf *dst, const md_origin *origins,
+                                 const Py_ssize_t *mapped, Py_ssize_t origin_count);
 
 static void md_leave_cell(md_ctx *ctx, md_table *table) {
     if (ctx->marker_count > ctx->marker_base) {
@@ -12919,6 +12932,9 @@ static void md_leave_cell(md_ctx *ctx, md_table *table) {
         ctx->marker_count = ctx->marker_base;
     }
     sbuf rendered = ctx->out;
+    /* the origins the cell recorded, which the output's take the place of once it is restored */
+    const md_origin *cell_origins = &ctx->origins[ctx->origin_base];
+    Py_ssize_t cell_origin_count = ctx->origin_count - ctx->origin_base;
     /* the cell's buffers and its padded grid slot fail apart from the output, so their flags join it here */
     int failed = rendered.failed | ctx->prefix.failed;
     PyMem_Free(ctx->prefix.data);
@@ -12948,6 +12964,7 @@ static void md_leave_cell(md_ctx *ctx, md_table *table) {
     ctx->code_end = -1;
     ctx->fence_tail = -1;
     ctx->in_cell = 0;
+    int wrapped = ctx->cell_wrapped;
     ctx->cell_wrapped = 0;
     if (table->column >= table->columns) { /* GCOVR_EXCL_START: converter edits stop the walk before the next cell */
         PyMem_Free(rendered.data);
@@ -12956,7 +12973,22 @@ static void md_leave_cell(md_ctx *ctx, md_table *table) {
         return;
     } /* GCOVR_EXCL_STOP */
     sbuf *dst = table->grid != NULL ? &table->grid[table->row * table->columns + table->column] : &ctx->out;
-    md_flatten_cell(dst, &rendered, ctx->code_spans, ctx->code_span_count);
+    /* where each of the cell's origins lands in dst, with a copy of them, which the output's overwrite as they go in */
+    Py_ssize_t *mapped = NULL;
+    if (wrapped && cell_origin_count > 0) {
+        mapped = PyMem_Malloc(sizeof(Py_ssize_t) * 3 * (size_t)cell_origin_count);
+        ctx->out.failed |= mapped == NULL;
+    }
+    md_origin *kept = mapped != NULL ? (md_origin *)&mapped[cell_origin_count] : NULL;
+    if (kept != NULL) {
+        memcpy(kept, cell_origins, sizeof(md_origin) * (size_t)cell_origin_count);
+    }
+    md_flatten_cell(dst, &rendered, ctx->code_spans, ctx->code_span_count, kept, mapped != NULL ? cell_origin_count : 0,
+                    mapped);
+    if (mapped != NULL) {
+        md_keep_span_origins(ctx, table, dst, kept, mapped, cell_origin_count);
+        PyMem_Free(mapped);
+    }
     ctx->code_span_count = 0; /* a cell holds no table of its own (it becomes HTML), so the next cell starts empty */
     PyMem_Free(rendered.data);
     ctx->out.failed |= failed | dst->failed;
@@ -12975,11 +13007,17 @@ static void md_leave_cell(md_ctx *ctx, md_table *table) {
    space. A code span's spaces are its content (CommonMark 6.1), so each span the writer
    recorded is copied as written; it holds no line ending, which the writer turned into a
    space. */
-static void md_flatten_cell(sbuf *dst, const sbuf *rendered, const md_code_span *spans, Py_ssize_t span_count) {
+static void md_flatten_cell(sbuf *dst, const sbuf *rendered, const md_code_span *spans, Py_ssize_t span_count,
+                            const md_origin *origins, Py_ssize_t origin_count, Py_ssize_t *mapped) {
     int space_run = 0;
     int wrote = 0;
     Py_ssize_t span = 0;
+    Py_ssize_t origin = 0;
     for (Py_ssize_t index = 0; index < rendered->len; index++) {
+        /* an origin goes where the character it starts at does, ahead of the space a run before it becomes */
+        while (origin < origin_count && origins[origin].at <= index) {
+            mapped[origin++] = dst->len;
+        }
         Py_UCS4 ch = rendered->data[index];
         if (ch == '\n' || ch == ' ') {
             space_run = wrote;
@@ -12996,6 +13034,48 @@ static void md_flatten_cell(sbuf *dst, const sbuf *rendered, const md_code_span 
             continue;
         }
         sbuf_putc(dst, ch);
+    }
+    while (origin < origin_count) {
+        mapped[origin++] = dst->len;
+    }
+}
+
+/* The origins of the code spans in a cell of a table a converted element holds, from the origins the cell recorded
+   and where flattening put each (mapped): the cell renders into a buffer of its own, whose origins the output drops,
+   yet the converter's result, which lands once the table is written, reads each span by its origin (md_unspan_code),
+   as it does outside a table. Each span's origin goes where its code does, and the writer's where the next origin of
+   the cell does; a padded cell's wait in the table until its text goes into the output (md_emit_padded_row). */
+static void md_keep_span_origins(md_ctx *ctx, md_table *table, const sbuf *dst, const md_origin *origins,
+                                 const Py_ssize_t *mapped, Py_ssize_t origin_count) {
+    Py_ssize_t cell = table->row * table->columns + table->column;
+    for (Py_ssize_t index = 0; index < origin_count; index++) {
+        if (origins[index].id > MD_ORIGIN_SPAN) {
+            continue;
+        }
+        Py_ssize_t marks[2][2] = {{mapped[index], origins[index].id},
+                                  {index + 1 < origin_count ? mapped[index + 1] : dst->len, MD_ORIGIN_WRITER}};
+        for (int mark = 0; mark < 2; mark++) {
+            if (table->grid == NULL) {
+                md_add_origin(ctx, marks[mark][0], marks[mark][1]);
+                continue;
+            }
+            if (table->origin_count == table->origin_cap) {
+                size_t cap;
+                size_t bytes;
+                int grew = th_grow_cap((size_t)(table->origin_count + 1), (size_t)table->origin_cap, 8,
+                                       sizeof(md_cell_origin), &cap, &bytes);
+                /* GCOVR_EXCL_BR_START: size overflow needs a length no allocation could hold */
+                md_cell_origin *grown = grew ? PyMem_Realloc(table->origins, bytes) : NULL;
+                /* GCOVR_EXCL_BR_STOP */
+                if (grown == NULL) {     /* GCOVR_EXCL_BR_LINE: only an unforceable allocation fails */
+                    ctx->out.failed = 1; /* GCOVR_EXCL_LINE: allocation-failure path */
+                    return;              /* GCOVR_EXCL_LINE: allocation-failure path */
+                }
+                table->origins = grown;
+                table->origin_cap = (Py_ssize_t)cap;
+            }
+            table->origins[table->origin_count++] = (md_cell_origin){cell, marks[mark][0], marks[mark][1]};
+        }
     }
 }
 
@@ -13080,13 +13160,20 @@ static Py_ssize_t md_collect_rows(th_node *table, th_node **rows, Py_ssize_t *co
 /* Emit one padded grid row: each cell's text then spaces out to the column
    width, wrapped in pipes. A NULL grid emits an all-spaces (empty header) row, and
    NULL widths a row without padding. */
-static void md_emit_padded_row(md_ctx *ctx, sbuf *grid, Py_ssize_t row, Py_ssize_t columns, const Py_ssize_t *widths) {
+static void md_emit_padded_row(md_ctx *ctx, md_table *table, sbuf *grid, Py_ssize_t row, Py_ssize_t columns,
+                               const Py_ssize_t *widths) {
     sbuf_putc(&ctx->out, '|');
     for (Py_ssize_t column = 0; column < columns; column++) {
         sbuf_putc(&ctx->out, ' ');
         Py_ssize_t len = 0;
         if (grid != NULL) {
             sbuf *cell = &grid[row * columns + column];
+            for (; table->origin_next < table->origin_count &&
+                   table->origins[table->origin_next].cell == row * columns + column;
+                 table->origin_next++) {
+                md_add_origin(ctx, ctx->out.len + table->origins[table->origin_next].at,
+                              table->origins[table->origin_next].id);
+            }
             sbuf_put_run(&ctx->out, cell->data, cell->len);
             len = cell->len;
         }
@@ -13134,7 +13221,7 @@ static void md_emit_padded(md_ctx *ctx, md_table *table) {
         }
     }
     const Py_ssize_t *widths = md_padding_funded(ctx, table) ? table->widths : NULL;
-    md_emit_padded_row(ctx, table->has_header ? table->grid : NULL, 0, columns, widths);
+    md_emit_padded_row(ctx, table, table->has_header ? table->grid : NULL, 0, columns, widths);
     md_newline(ctx);
     sbuf_putc(&ctx->out, '|');
     for (Py_ssize_t column = 0; column < columns; column++) {
@@ -13147,7 +13234,7 @@ static void md_emit_padded(md_ctx *ctx, md_table *table) {
     ctx->line_has_content = 1;
     for (Py_ssize_t row = table->has_header ? 1 : 0; row < table->count; row++) {
         md_newline(ctx);
-        md_emit_padded_row(ctx, table->grid, row, columns, widths);
+        md_emit_padded_row(ctx, table, table->grid, row, columns, widths);
     }
 }
 
@@ -13356,6 +13443,7 @@ static void md_leave_table(md_ctx *ctx, md_table *table) {
     }
     PyMem_Free(table->grid);
     PyMem_Free(table->widths);
+    PyMem_Free(table->origins);
     PyMem_Free(table->rows);
     PyMem_Free(table);
     ctx->no_wrap--;
