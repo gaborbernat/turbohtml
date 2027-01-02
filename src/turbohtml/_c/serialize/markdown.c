@@ -12923,8 +12923,8 @@ static void md_enter_cell(md_ctx *ctx, md_table *table) {
 
 static void md_flatten_cell(sbuf *dst, const sbuf *rendered, const md_code_span *spans, Py_ssize_t span_count,
                             const md_origin *origins, Py_ssize_t origin_count, Py_ssize_t *mapped);
-static void md_keep_span_origins(md_ctx *ctx, md_table *table, const sbuf *dst, const md_origin *origins,
-                                 const Py_ssize_t *mapped, Py_ssize_t origin_count);
+static void md_keep_span_origins(md_ctx *ctx, md_table *table, const md_origin *origins, const Py_ssize_t *mapped,
+                                 Py_ssize_t origin_count);
 
 static void md_leave_cell(md_ctx *ctx, md_table *table) {
     if (ctx->marker_count > ctx->marker_base) {
@@ -12973,20 +12973,22 @@ static void md_leave_cell(md_ctx *ctx, md_table *table) {
         return;
     } /* GCOVR_EXCL_STOP */
     sbuf *dst = table->grid != NULL ? &table->grid[table->row * table->columns + table->column] : &ctx->out;
-    /* where each of the cell's origins lands in dst, with a copy of them, which the output's overwrite as they go in */
+    /* where each of the cell's origins lands in dst and then where the cell ends, with a copy of the origins, which the
+       output's overwrite as they go in */
     Py_ssize_t *mapped = NULL;
     if (wrapped && cell_origin_count > 0) {
-        mapped = PyMem_Malloc(sizeof(Py_ssize_t) * 3 * (size_t)cell_origin_count);
+        mapped = PyMem_Malloc(sizeof(Py_ssize_t) * (3 * (size_t)cell_origin_count + 1));
         ctx->out.failed |= mapped == NULL;
     }
-    md_origin *kept = mapped != NULL ? (md_origin *)&mapped[cell_origin_count] : NULL;
+    md_origin *kept = mapped != NULL ? (md_origin *)&mapped[cell_origin_count + 1] : NULL;
     if (kept != NULL) {
         memcpy(kept, cell_origins, sizeof(md_origin) * (size_t)cell_origin_count);
     }
     md_flatten_cell(dst, &rendered, ctx->code_spans, ctx->code_span_count, kept, mapped != NULL ? cell_origin_count : 0,
                     mapped);
     if (mapped != NULL) {
-        md_keep_span_origins(ctx, table, dst, kept, mapped, cell_origin_count);
+        mapped[cell_origin_count] = dst->len;
+        md_keep_span_origins(ctx, table, kept, mapped, cell_origin_count);
         PyMem_Free(mapped);
     }
     ctx->code_span_count = 0; /* a cell holds no table of its own (it becomes HTML), so the next cell starts empty */
@@ -13041,19 +13043,19 @@ static void md_flatten_cell(sbuf *dst, const sbuf *rendered, const md_code_span 
 }
 
 /* The origins of the code spans in a cell of a table a converted element holds, from the origins the cell recorded
-   and where flattening put each (mapped): the cell renders into a buffer of its own, whose origins the output drops,
-   yet the converter's result, which lands once the table is written, reads each span by its origin (md_unspan_code),
-   as it does outside a table. Each span's origin goes where its code does, and the writer's where the next origin of
-   the cell does; a padded cell's wait in the table until its text goes into the output (md_emit_padded_row). */
-static void md_keep_span_origins(md_ctx *ctx, md_table *table, const sbuf *dst, const md_origin *origins,
-                                 const Py_ssize_t *mapped, Py_ssize_t origin_count) {
+   and where flattening put each (mapped, then the cell's end): the cell renders into a buffer of its own, whose origins
+   the output drops, yet the converter's result, which lands once the table is written, reads each span by its origin
+   (md_unspan_code), as it does outside a table. Each span's origin goes where its code does, and the writer's where the
+   next origin of the cell does; a padded cell's wait in the table until its text goes into the output
+   (md_emit_padded_row). */
+static void md_keep_span_origins(md_ctx *ctx, md_table *table, const md_origin *origins, const Py_ssize_t *mapped,
+                                 Py_ssize_t origin_count) {
     Py_ssize_t cell = table->row * table->columns + table->column;
     for (Py_ssize_t index = 0; index < origin_count; index++) {
         if (origins[index].id > MD_ORIGIN_SPAN) {
             continue;
         }
-        Py_ssize_t marks[2][2] = {{mapped[index], origins[index].id},
-                                  {index + 1 < origin_count ? mapped[index + 1] : dst->len, MD_ORIGIN_WRITER}};
+        Py_ssize_t marks[2][2] = {{mapped[index], origins[index].id}, {mapped[index + 1], MD_ORIGIN_WRITER}};
         for (int mark = 0; mark < 2; mark++) {
             if (table->grid == NULL) {
                 md_add_origin(ctx, marks[mark][0], marks[mark][1]);
