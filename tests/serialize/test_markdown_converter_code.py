@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
     from work_steps import WorkSteps
 
-    from turbohtml import Element
+    from turbohtml import Document, Element
 
 _GFM: Final[MarkdownIt] = MarkdownIt("commonmark", {"html": True}).enable(["table", "strikethrough"])
 _IMG: Final[str] = "<img src=x onerror=alert(1)>"
@@ -79,6 +79,26 @@ def test_code_span_in_result_after_fence_scan_stays_text(
 ) -> None:
     markdown: Final[str] = parse(html).to_markdown(Markdown(converters=converters))
     assert parse(_GFM.render(markdown)).select(selector) == []
+
+
+@pytest.mark.parametrize(
+    ("html", "converters"),
+    [
+        pytest.param(f"<abbr><table><th>{_SPAN_IMG}</th></table></abbr>", {"abbr": _wrap("`")}, id="header-cell"),
+        pytest.param(
+            f"<div><table><tr><th>a</th></tr><tr><td>b {_SPAN_IMG}</td></tr></table></div>",
+            {"div": _wrap("`")},
+            id="body-cell",
+        ),
+        pytest.param(f"<div><table><tr><td>{_SPAN_IMG}</td></tr></table></div>", {"div": _wrap("")}, id="unchanged"),
+    ],
+)
+def test_code_span_in_cell_of_converted_table_stays_text(
+    html: str, converters: dict[str, Callable[[Element, str], str]]
+) -> None:
+    rendered: Final[Document] = parse(_GFM.render(parse(html).to_markdown(Markdown(converters=converters))))
+    assert rendered.select("img") == []
+    assert [code.text for code in rendered.select("code")] == [_IMG]
 
 
 @pytest.mark.parametrize(

@@ -641,6 +641,8 @@ typedef struct {
     int converting;    /* rendering a converted element's children, which its converter extends */
     int code_open;     /* a converter's result left a backtick run that the rest of the paragraph could close */
     int code_raw;      /* a result left a backtick run unmatched or a link destination open: code spans go raw */
+    int cell_wrapped;  /* the cell's table is in a converted element, whose converter writes the start of each row's
+                          line, which the cell's buffer cannot see and drops the origins of: code spans go raw */
     int dest_open;     /* the writer's own link is written where a result left a link destination open */
     int title_open;    /* a result ended a definition's destination, so the text written next may open its title */
     md_link open_link; /* a link the results placed in the final output so far leave open */
@@ -3502,7 +3504,7 @@ static void md_emit_code_span(md_ctx *ctx, th_node *node, int block) {
     Py_ssize_t colon = -1;
     int label = md_code_ends_link_label(ctx, content.data, len, &colon);
     Py_ssize_t start = ctx->out.len; /* past a waiting span the call above settled */
-    int raw = ctx->code_raw && !md_in_result_fence(ctx);
+    int raw = (ctx->code_raw || ctx->cell_wrapped) && !md_in_result_fence(ctx);
     /* a converted element's text lands where its converter puts it, so it cannot wait for its line to end */
     if ((start > 0 && ctx->out.data[start - 1] == '`') || raw || (label && ctx->converting) ||
         md_code_ends_label(ctx, content.data, len)) {
@@ -12906,6 +12908,7 @@ static void md_enter_cell(md_ctx *ctx, md_table *table) {
     ctx->space_pending = 0;
     ctx->drop_space = 1;
     ctx->in_cell = 1;
+    ctx->cell_wrapped = ctx->converting; /* a converter of the cell's own runs inside it, where origins are traced */
 }
 
 static void md_flatten_cell(sbuf *dst, const sbuf *rendered, const md_code_span *spans, Py_ssize_t span_count);
@@ -12945,6 +12948,7 @@ static void md_leave_cell(md_ctx *ctx, md_table *table) {
     ctx->code_end = -1;
     ctx->fence_tail = -1;
     ctx->in_cell = 0;
+    ctx->cell_wrapped = 0;
     if (table->column >= table->columns) { /* GCOVR_EXCL_START: converter edits stop the walk before the next cell */
         PyMem_Free(rendered.data);
         PyErr_SetString(PyExc_RuntimeError, "to_markdown table changed during rendering");
